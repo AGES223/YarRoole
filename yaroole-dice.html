@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>YaRoole dice picker</title>
+<meta name="claude:search" content="A 3D dice that picks who does a task or whose turn it is. Type two to six names, roll, and see the winner, a scoreboard and recent rolls. A shared-phone party picker.">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--bg:#e6f2ec;--ink:#12342a;--card:#fff;--line:#b9d4c8;--btn:#12342a;--btnink:#fff}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0f2a22;--ink:#eaf6f0;--card:#173a30;--line:#2f5c4d;--btn:#ffd23f;--btnink:#12342a}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f2a22;--ink:#eaf6f0;--card:#173a30;--line:#2f5c4d;--btn:#ffd23f;--btnink:#12342a}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 17px/1.4 Fredoka,system-ui,sans-serif}
+main{max-width:420px;margin:auto;padding:20px 16px 40px;text-align:center}
+h1,h2{margin:0 0 10px;font-weight:600}
+h2{font-size:1.1rem;margin-top:28px;text-align:left}
+.scene{height:240px;display:grid;place-items:center;perspective:800px}
+.tilt{width:150px;height:150px;transform-style:preserve-3d;transform:rotateX(-14deg) rotateY(-16deg)}
+#cube{width:100%;height:100%;position:relative;transform-style:preserve-3d}
+#hop{transform-style:preserve-3d}
+.face{position:absolute;inset:0;display:grid;place-items:center;padding:8px;border-radius:22px;border:5px solid #fff;color:#12342a;font-weight:600;font-size:1.4rem;overflow-wrap:anywhere;backface-visibility:hidden}
+#result{min-height:2.6em;font-size:1.7rem;font-weight:600;overflow-wrap:anywhere}
+input,select{width:100%;padding:11px;font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--line);border-radius:10px}
+#names{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+button{font:600 1.05rem Fredoka,system-ui,sans-serif;border-radius:12px;padding:13px;cursor:pointer}
+#roll{width:100%;background:var(--btn);color:var(--btnink);border:0;font-size:1.3rem;margin-bottom:8px}
+#reset{background:none;color:var(--ink);border:2px solid var(--line);margin-top:16px}
+button:disabled,input:disabled,select:disabled{opacity:.6}
+select{margin-bottom:8px}
+:focus-visible{outline:3px solid #2f8fff;outline-offset:2px}
+ul,ol{margin:0;padding:0;list-style:none;text-align:left}
+li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<h1>Dice picker</h1>
+<select id="play" aria-label="How to play"><option value="shared">Shared phone</option><option value="own">Own phones (online room)</option></select>
+<div id="online" hidden>
+<input id="me" maxlength="14" placeholder="Your name" aria-label="Your name">
+<input id="code" maxlength="6" placeholder="Room code (to join)" aria-label="Room code">
+<button id="create">Create room</button> <button id="join">Join room</button>
+<p id="info" role="status"></p>
+</div>
+<div class="scene" aria-hidden="true"><div id="hop"><div class="tilt"><div id="cube"></div></div></div></div>
+<div id="result" role="status">Add names, then roll</div>
+<p id="left"></p>
+<select id="mode" aria-label="Mode"><option value="open">Open roll: everyone every time</option><option value="turns">Turns: each person once per round</option></select>
+<button id="roll">Roll the dice</button>
+<h2>Task (optional)</h2>
+<input id="task" maxlength="50" placeholder="washes the dishes" aria-label="Task, for example washes the dishes">
+<h2 id="nh">Names (2 to 6)</h2>
+<div id="names"></div>
+<h2>Scoreboard</h2><ul id="scores"></ul>
+<h2>Last rolls</h2><ol id="history"></ol>
+<button id="reset">Reset scores and round</button>
+</main>
+<script src="./config.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const colors=['#ffd23f','#ff8a7a','#7cc6ff','#8fe39a','#d3a6ff','#ffb35c'];
+const places=['','rotateY(90deg)','rotateY(180deg)','rotateY(-90deg)','rotateX(90deg)','rotateX(-90deg)'];
+const show=[[0,0],[0,-90],[0,-180],[0,90],[-90,0],[90,0]];
+let s={names:['','','','','',''],task:'',scores:{},history:[],mode:'open',used:[]},busy=false,angles=[0,0,0],room=null,token=null,seen=0;
+try{Object.assign(s,JSON.parse(localStorage.getItem('dice'))||{})}catch(e){}
+const save=()=>{try{localStorage.setItem('dice',JSON.stringify(s))}catch(e){}};
+const view=()=>room||s;
+const players=()=>room?room.players:s.names.map(n=>n.trim()).filter(Boolean);
+const faces=places.map((p,i)=>{const d=document.createElement('div');d.className='face';d.style.transform=p+' translateZ(75px)';d.style.background=colors[i];$('cube').append(d);return d});
+
+// Spare faces show a star. They are never chosen.
+function faceNames(){
+  const p=players();
+  return faces.map((_,i)=>!p.length?'?':6%p.length===0?p[i%p.length]:p[i]||'★');
+}
+function paint(){
+  const turns=view().mode==='turns',going=turns&&view().used.length>0;
+  faceNames().forEach((n,i)=>{faces[i].textContent=n;faces[i].style.background=going&&view().used.includes(n)?'#b8c2be':colors[i]});
+  document.querySelectorAll('#names input').forEach(f=>f.disabled=going);
+  $('left').textContent=going?'Still to go: '+players().filter(n=>!view().used.includes(n)).join(', '):'';
+}
+function lists(){
+  const row=(l,a,b)=>{const li=document.createElement('li');for(const t of [a,b]){const x=document.createElement('span');x.textContent=t;li.append(x)}l.append(li)};
+  $('scores').textContent='';$('history').textContent='';
+  Object.entries(view().scores).sort((a,b)=>b[1]-a[1]).forEach(([n,c])=>row($('scores'),n,c));
+  view().history.forEach(h=>row($('history'),h.name,h.task));
+  if(!view().history.length){row($('scores'),'No wins yet','');row($('history'),'No rolls yet','')}
+}
+// Fair random whole number from 0 to n-1
+function random(n){
+  const a=new Uint32Array(1),limit=Math.floor(2**32/n)*n;
+  do crypto.getRandomValues(a);while(a[0]>=limit);
+  return a[0]%n;
+}
+const lock=v=>{busy=v;document.querySelectorAll('input,button,select').forEach(e=>e.disabled=v)};
+
+$('roll').onclick=()=>{
+  if(busy)return;
+  const p=players();
+  if(p.length<2){$('result').textContent='Add at least 2 names';return}
+  if(new Set(p.map(n=>n.toLowerCase())).size<p.length){$('result').textContent='Make each name different';return}
+  lock(true);
+  const turns=s.mode==='turns';
+  const pool=turns?p.filter(n=>!s.used.includes(n)):p;
+  const last=turns&&pool.length===1;
+  const winner=pool[random(pool.length)],fn=faceNames();
+  const options=fn.map((n,i)=>n===winner?i:-1).filter(i=>i>=0);
+  const [x,y]=show[options[random(options.length)]];
+  $('result').textContent='Rolling…';
+  const quick=matchMedia('(prefers-reduced-motion:reduce)').matches||last;
+  roll3d(x,y,quick);
+  setTimeout(()=>{
+    const task=s.task.trim();
+    $('result').textContent=task?`${winner} ${task}`:`${winner} wins the roll`;
+    s.scores=Object.assign(Object.create(null),s.scores);
+    s.scores[winner]=(s.scores[winner]||0)+1;
+    s.history=[{name:winner,task},...s.history].slice(0,10);
+    if(turns){
+      s.used=[...s.used,winner];
+      if(s.used.length>=p.length){s.used=[];$('result').textContent+='. Round complete!'}
+    }
+    save();lists();lock(false);paint();
+    $('roll').textContent='Spin again';
+  },quick?100:2300);
+};
+const turn=a=>`rotateX(${a[0]}deg) rotateY(${a[1]}deg) rotateZ(${a[2]}deg)`;
+// Tumble on all three axes, then settle with the chosen face in front
+function roll3d(x,y,quick){
+  const from=angles;
+  const next=(old,face,n)=>(Math.floor(old/360)+n)*360+face;
+  angles=[next(from[0],x,3),next(from[1],y,2),next(from[2],0,1)];
+  $('cube').style.transform=turn(angles);
+  if(quick)return;
+  $('cube').animate([{transform:turn(from)},{transform:turn(angles)}],{duration:2200,easing:'cubic-bezier(.2,.6,.25,1)'});
+  const side=random(2)?1:-1;
+  const at=(offset,px,py,easing)=>({offset,transform:`translate(${px*side}px,${py}px)`,easing});
+  const up='cubic-bezier(.2,.7,.5,1)',down='cubic-bezier(.5,0,.8,.3)';
+  $('hop').animate([at(0,0,0,up),at(.18,70,-70,down),at(.38,95,35,up),at(.55,35,-35,down),at(.7,-30,35,up),at(.82,-15,-8,down),at(.92,-4,14,up),at(1,0,0)],{duration:2200});
+}
+s.names.forEach((n,i)=>{
+  const f=document.createElement('input');
+  f.value=n;f.maxLength=14;f.placeholder='Name '+(i+1);f.setAttribute('aria-label',f.placeholder);
+  f.oninput=()=>{s.names[i]=f.value;paint();save()};
+  $('names').append(f);
+});
+$('task').value=s.task;
+$('task').oninput=e=>{s.task=e.target.value;save()};
+$('mode').value=s.mode;
+$('mode').onchange=e=>{s.mode=e.target.value;s.used=[];save();paint()};
+$('reset').onclick=()=>{s.scores={};s.history=[];s.used=[];save();lists();paint();$('result').textContent='Scores reset'};
+paint();lists();
+
+const API=window.YAROOLE_DICE_API;
+async function rpc(fn,body){
+  if(!API)throw new Error('Supabase function URL is not configured');
+  const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fn,body})});
+  const t=await r.text(),d=t?JSON.parse(t):null;
+  if(!r.ok)throw new Error(d&&d.code==='23505'?'That name is taken':d&&d.message||'Something went wrong');
+  return d;
+}
+const say=m=>$('info').textContent=m;
+let code='',timer=0,session=0;
+// Show the right controls for host, guest and shared phone
+function controls(){
+  if(busy)return;
+  const own=$('play').value==='own',guest=own&&!(room&&token);
+  $('online').hidden=!own;
+  $('nh').hidden=$('names').hidden=$('reset').hidden=own;
+  $('roll').disabled=$('mode').disabled=$('task').disabled=guest;
+  if(room)say(`Room ${code} · ${room.players.join(', ')}${token?' · You are the host':' · Waiting for the host to roll'}`);
+}
+function animateRoll(r){
+  seen=r.roll_no;lock(true);
+  const p=r.players,before=r.last||!r.used.length?[]:r.used.filter(n=>n!==r.winner);
+  room={...r,used:before};paint();
+  const fn=faceNames(),i=Math.max(0,fn.indexOf(r.winner));
+  const quick=r.last||matchMedia('(prefers-reduced-motion:reduce)').matches;
+  $('result').textContent='Rolling…';
+  roll3d(show[i][0],show[i][1],quick);
+  const mine=session;
+  setTimeout(()=>{
+    lock(false);
+    if(mine!==session){paint();controls();return}
+    room=r;
+    $('result').textContent=(r.task?`${r.winner} ${r.task}`:`${r.winner} wins the roll`)+(r.mode==='turns'&&!r.used.length?'. Round complete!':'');
+    paint();lists();controls();
+  },quick?100:2300);
+}
+async function poll(){
+  clearTimeout(timer);
+  const mine=session;
+  if(!busy)try{
+    const r=await rpc('get_room',{p_code:code});
+    if(mine!==session)return;
+    if(!r){say('This room has closed');room=null;return}
+    if(!busy){
+      if(r.roll_no>seen)animateRoll(r);
+      else{room=r;if(!token)$('mode').value=r.mode;paint();lists();controls()}
+    }
+  }catch(e){say('Connection lost. Retrying…')}
+  if(mine===session){clearTimeout(timer);timer=setTimeout(poll,1500)}
+}
+async function enter(host){
+  const name=$('me').value.trim();
+  if(!name){say('Type your name first');return}
+  $('create').disabled=$('join').disabled=true;
+  try{
+    if(host){const d=await rpc('create_room',{p_name:name});code=d.code;token=d.token}
+    else{const c=$('code').value.trim().toUpperCase();await rpc('join_room',{p_code:c,p_name:name});code=c;token=null}
+    session++;seen=0;
+    const r=await rpc('get_room',{p_code:code});
+    seen=r.roll_no;room=r;$('result').textContent='Ready';
+    paint();lists();controls();poll();
+    $('play').disabled=false;
+  }catch(e){say(e.message);$('create').disabled=$('join').disabled=false}
+}
+$('create').onclick=()=>enter(true);
+$('join').onclick=()=>enter(false);
+const localRoll=$('roll').onclick;
+$('roll').onclick=async()=>{
+  if($('play').value==='shared')return localRoll();
+  if(!room||!token){say('Create a room first');return}
+  if(busy)return;
+  $('roll').disabled=true;
+  try{await rpc('roll_room',{p_code:code,p_token:token,p_mode:$('mode').value,p_task:$('task').value.trim()});poll()}
+  catch(e){say(e.message);$('roll').disabled=false}
+};
+$('play').onchange=()=>{
+  session++;clearTimeout(timer);room=null;token=null;seen=0;
+  $('create').disabled=$('join').disabled=false;
+  $('mode').value=s.mode;say('');$('result').textContent='Add names, then roll';
+  paint();lists();controls();
+};
+const localMode=$('mode').onchange;
+$('mode').onchange=e=>{if($('play').value==='shared')localMode(e)};
+</script>
+</body>
+</html>
