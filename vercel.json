@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/",
+      "destination": "/yaroole-dice.html"
+    }
+  ]
+}
