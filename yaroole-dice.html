@@ -161,6 +161,12 @@ async function rpc(fn,body){
   return d;
 }
 const say=m=>$('info').textContent=m;
+const rollNumber=r=>Number(r&&r.roll_no)||0;
+function roomResult(r){
+  if(!r||!r.winner)return 'Ready';
+  const result=r.task?`${r.winner} ${r.task}`:`${r.winner} wins the roll`;
+  return result+(r.mode==='turns'&&Array.isArray(r.used)&&!r.used.length?'. Round complete!':'');
+}
 let code='',timer=0,session=0;
 // Show the right controls for host, guest and shared phone
 function controls(){
@@ -172,7 +178,7 @@ function controls(){
   if(room)say(`Room ${code} · ${room.players.join(', ')}${token?' · You are the host':' · Waiting for the host to roll'}`);
 }
 function animateRoll(r){
-  seen=r.roll_no;lock(true);
+  seen=rollNumber(r);lock(true);
   const p=r.players,before=r.last||!r.used.length?[]:r.used.filter(n=>n!==r.winner);
   room={...r,used:before};paint();
   const fn=faceNames(),i=Math.max(0,fn.indexOf(r.winner));
@@ -184,7 +190,7 @@ function animateRoll(r){
     lock(false);
     if(mine!==session){paint();controls();return}
     room=r;
-    $('result').textContent=(r.task?`${r.winner} ${r.task}`:`${r.winner} wins the roll`)+(r.mode==='turns'&&!r.used.length?'. Round complete!':'');
+    $('result').textContent=roomResult(r);
     paint();lists();controls();
   },quick?100:2300);
 }
@@ -196,10 +202,10 @@ async function poll(){
     if(mine!==session)return;
     if(!r){say('This room has closed');room=null;return}
     if(!busy){
-      if(r.roll_no>seen)animateRoll(r);
-      else{room=r;if(!token)$('mode').value=r.mode;paint();lists();controls()}
+      if(rollNumber(r)>seen)animateRoll(r);
+      else{room=r;if(!token)$('mode').value=r.mode;$('result').textContent=roomResult(r);paint();lists();controls()}
     }
-  }catch(e){say('Connection lost. Retrying…')}
+  }catch(e){say(`Connection lost: ${e instanceof Error?e.message:'Unknown error'}. Retrying…`)}
   if(mine===session){clearTimeout(timer);timer=setTimeout(poll,1500)}
 }
 async function enter(host){
@@ -211,7 +217,7 @@ async function enter(host){
     else{const c=$('code').value.trim().toUpperCase();await rpc('join_room',{p_code:c,p_name:name});code=c;token=null}
     session++;seen=0;
     const r=await rpc('get_room',{p_code:code});
-    seen=r.roll_no;room=r;$('result').textContent='Ready';
+    seen=rollNumber(r);room=r;$('result').textContent=roomResult(r);
     paint();lists();controls();poll();
     $('play').disabled=false;
   }catch(e){say(e.message);$('create').disabled=$('join').disabled=false}
