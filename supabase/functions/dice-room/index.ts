@@ -63,20 +63,25 @@ Deno.serve(async (request: Request) => {
     `/rest/v1/rpc/${fn}`,
     supabaseUrl.endsWith("/") ? supabaseUrl : `${supabaseUrl}/`,
   );
-  const upstream = await fetch(rpcUrl, {
-    method: "POST",
-    headers: {
-      apikey: publishableKey,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
+  try {
+    const upstream = await fetch(rpcUrl, {
+      method: "POST",
+      headers: {
+        apikey: publishableKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
 
-  return new Response(await upstream.text(), {
-    status: upstream.status,
-    headers: {
-      ...corsHeaders,
-      "Content-Type": upstream.headers.get("Content-Type") ?? "application/json",
-    },
-  });
+    return new Response(await upstream.text(), {
+      status: upstream.status,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": upstream.headers.get("Content-Type") ?? "application/json",
+      },
+    });
+  } catch (error) {
+    console.error(`Supabase RPC request failed for ${fn}`, error);
+    return jsonResponse({ message: "Supabase RPC request failed" }, 502);
+  }
 });
